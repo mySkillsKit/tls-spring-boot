@@ -67,6 +67,13 @@ keytool -import -file CA-self-signed-certificate.pem \
   -keystore Server-truststore.p12 -storetype PKCS12 \
   -storepass $PASSWORD -noprompt
 
+# 12. Создание клиентского keystore для curl (PKCS12)
+echo "12. Создаю Client keystore для curl..."
+echo $PASSWORD | openssl rsa -in Client-private-key.key -passin stdin -out Client-private-key-decrypted.key
+openssl pkcs12 -export -in Client-certificate.pem -inkey Client-private-key-decrypted.key \
+  -passout pass:$PASSWORD -out Client-keystore.p12
+rm -f Client-private-key-decrypted.key
+
 echo "=== Генерация завершена! ==="
 echo "Файлы готовы в текущей директории:"
-ls -la *.p12 *.pem
+ls -lh *.p12 *.pem | grep -E "(keystore|certificate|key)"

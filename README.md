@@ -244,9 +244,17 @@ CA подписывает сертификат клиента.
 openssl pkcs12 -export -in Server-certificate.pem -inkey Server-private-key.key -passin pass:password -passout pass:password -out Server-keystore.p12
 ```
 
-Объединяет сертификат и приватный ключ в формат PKCS12 для использования в Java приложениях.
+#### Шаг 11: Расшифровать и создать клиентский keystore
+```bash
+echo "password" | openssl rsa -in Client-private-key.key -passin stdin -out Client-private-key-decrypted.key
+openssl pkcs12 -export -in Client-certificate.pem -inkey Client-private-key-decrypted.key \
+-passout pass:password -out Client-keystore.p12
+rm Client-private-key-decrypted.key
 
-#### Шаг 11: Создание хранилища доверенных сертификатов (Truststore)
+# Объединяет сертификат и приватный ключ в формат PKCS12 для использования в Java приложениях.
+```
+
+#### Шаг 12: Создание хранилища доверенных сертификатов (Truststore)
 
 ```bash
 keytool -import -file CA-self-signed-certificate.pem -keystore Server-truststore.p12 -storetype PKCS12 -storepass password -noprompt
@@ -256,16 +264,18 @@ keytool -import -file CA-self-signed-certificate.pem -keystore Server-truststore
 
 ### Быстрый скрипт для генерации всех сертификатов
 
-Создайте файл `generate-certificates.sh`:
-
-Запуск скрипта:
+Запуск скрипта `src/test/resources/generate-certificates.sh`:
 
 ```bash
 chmod +x generate-certificates.sh
 ./generate-certificates.sh
 ```
 
-После генерации скопируйте `Server-keystore.p12` и `Server-truststore.p12` в `src/main/resources/`.
+После генерации скопируйте следующие файлы в `src/main/resources/`:
+- `Server-keystore.p12` (сертификат и ключ сервера)
+- `Server-truststore.p12` (доверенные сертификаты для mTLS)
+
+Файлы сертификатов можно оставить в `src/test/resources` для тестирования.
 
 ## Безопасность
 
@@ -292,57 +302,80 @@ chmod +x generate-certificates.sh
 - [OWASP Transport Layer Protection](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Protection_Cheat_Sheet.html)
 
 ## Тестирование безопасности соединения
-
-##  TLS с сертификатом сервера **application.yml**
 ```bash
-
-curl https://localhost:8443/tls
-
-->
-curl: (60) SSL certificate problem: unable to get local issuer certificate
-More details here: https://curl.se/docs/sslcerts.html
-
-curl failed to verify the legitimacy of the server and therefore could not
-establish a secure connection to it. To learn more about this situation and
-how to fix it, please visit the web page mentioned above.
+cd src/test/resources
 ```
 
-```bash
-# Как видим, curl не доверяет сертификату сервера. 
-# Сделаем еще один запрос, указав наш CA сертификат в ключе --cacert:
-curl -k https://localhost:8443/tls
+### TLS с сертификатом сервера (V1 режим)
 
-curl --cacert CA-self-signed-certificate.pem https://localhost:8443/tls
--> TLS WORKS
+Запустите приложение с конфигурацией V1 (раскомментируйте в `application.yaml`):
+
+```bash
+# Попытка без указания CA (ошибка)
+curl https://localhost:8443/api/tls
+# curl: (60) SSL certificate problem: unable to get local issuer certificate
+
+curl -k https://localhost:8443/api/tls
+
+# С указанием нашего CA сертификата
+curl --cacert CA-self-signed-certificate.pem https://localhost:8443/api/tls
+# Response: TLS WORKS ✓
 ```
 
-## mTLS с аутентификацией клиента **application.yml**
+### mTLS с аутентификацией клиента (V2 режим)
+
+Переключитесь на конфигурацию V2 (раскомментируйте в `application.yaml`).
+
+Запуск скрипта `src/test/resources/setup-mtls.sh`:
+
 ```bash
-curl -k https://localhost:8443/tls
--> curl: (56) LibreSSL SSL_read: LibreSSL/3.3.6: error:1404C45C:SSL routines:ST_OK:reason(1116), errno 0
-
-
-# сервер закрыл соединение, так как curl не предоставил никакого сертификата. 
-# Дополним запрос клиентским сертификатом и его закрытым ключом:
-curl --cacert CA-self-signed-certificate.pem --cert Client-certificate.pem:password --key Client-private-key.key https://localhost:8443/tls   
-
-
-
+chmod +x setup-mtls.sh
+./setup-mtls.sh
 ```
 
-# Проверка версии TLS
-openssl s_client -connect https://localhost:8443/tls -tls1_2
+**⚠️ ВАЖНО:** После изменения конфигурации и truststore **перезагрузите приложение**.
 
-# Просмотр сертификата
-openssl s_client -connect https://localhost:8443/tls -showcerts
+```bash
+cd src/test/resources
 
-# Проверка поддерживаемых шифров
+Тестирование с curl:
+
+```bash
+# Без клиентского сертификата — ошибка
+curl --cacert CA-self-signed-certificate.pem https://localhost:8443/api/tls
+# curl: (56) LibreSSL SSL_read: ... error:1404C45C
+
+# С клиентским сертификатом — успех
+curl --cacert CA-self-signed-certificate.pem \
+  --cert Client-combined-pem.pem \
+  https://localhost:8443/api/tls
+# Response: TLS WORKS ✓
+```
+
+### Проверка TLS параметров с OpenSSL
+
+```bash
+# Проверка поддерживаемых версий TLS и шифров
+openssl s_client -connect localhost:8443 -showcerts
+
+# Проверка конкретной версии TLS
+openssl s_client -connect localhost:8443 -tls1_2
+
+# Просмотр сертификата сервера
+openssl s_client -connect localhost:8443 </dev/null | openssl x509 -noout -text
+```
+
+### Проверка с помощью nmap (опционально)
+
+```bash
+# Проверка поддерживаемых шифров (требуется nmap)
 nmap --script ssl-enum-ciphers -p 8443 localhost
 ```
 
 ## Примечания
 
-Этот проект демонстрирует теоретические основы и практическое применение TLS/SSL в Java-приложениях на базе Spring Boot.
+Этот проект демонстрирует теоретические основы и практическое применение TLS/SSL 
+в Java-приложениях на базе Spring Boot.
 Для production-окружения требуется использование сертификатов от доверенных центров сертификации
 и строгое соблюдение best practices по безопасности.
 
