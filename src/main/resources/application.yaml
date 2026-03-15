@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: tls-spring-boot
+server:
+  port: 8443
+  ssl:
+    #V1 для TLS с сертификатом сервера
+#    enabled: true
+#    key-store-type: PKCS12
+#    enabled-protocols: TLSv1.2,TLSv1.3
+#    key-store: classpath:Server-keystore.p12
+#    key-store-password: password
+
+    #V2 для mTLS с аутентификацией клиента
+    enabled: true
+    client-auth: need
+    key-store-type: PKCS12
+    enabled-protocols: TLSv1.2,TLSv1.3
+    key-store: classpath:Server-keystore.p12
+    key-store-password: password
+    trust-store-type: PKCS12
+    trust-store: classpath:Server-truststore.p12
+    trust-store-password: password
+
